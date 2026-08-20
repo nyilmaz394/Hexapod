@@ -1964,6 +1964,11 @@ def main():
         return 2
     finally:
         try:
+            if walk is not None:
+                walk.release_all()
+        except Exception as error:
+            print(f"Servo release failed: {error}", file=sys.stderr)
+        try:
             lidar_monitor.stop()
         except Exception as error:
             print(f"Lidar shutdown failed: {error}", file=sys.stderr)
@@ -1977,8 +1982,6 @@ def main():
                 picam2.close()
             except Exception as error:
                 print(f"Camera close failed: {error}", file=sys.stderr)
-            if walk is not None:
-                walk.release_all()
             if dashboard is not None:
                 dashboard.stop()
 

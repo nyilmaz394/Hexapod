@@ -1,4 +1,6 @@
+import atexit
 import math
+import signal
 import sys
 import time
 from adafruit_servokit import ServoKit
@@ -55,6 +57,12 @@ TRIMS = {
     "leg4": {"foot": 8.0, "knee": -7.0},
     "leg5": {"foot": 8.5, "knee": -7.0},
     "leg6": {"foot": 8.0, "knee": -8.0},
+}
+
+# Leg 5 has recently reached its inward mechanical stop. Keep its foot servo
+# below that region even if gait lift asks for more.
+JOINT_ANGLE_LIMITS = {
+    "leg5": {"foot": (0.0, 140.0)},
 }
 
 # Hip/body yaw calibration for walking. Legs 1-3 and 4-6 are assumed to be on
@@ -232,12 +240,24 @@ def clamp_angle(angle):
     return max(0, min(180, angle))
 
 
+def clamp_joint_angle(leg_name, joint_name, angle):
+    minimum, maximum = JOINT_ANGLE_LIMITS.get(leg_name, {}).get(
+        joint_name,
+        (0.0, 180.0),
+    )
+    return max(minimum, min(maximum, angle))
+
+
 def apply_offset(leg_name, joint_name, offset):
     neutral = NEUTRALS[leg_name][joint_name]
     direction = DIRECTIONS[leg_name][joint_name]
     trim = TRIMS[leg_name][joint_name]
     command_shift = FOOT_COMMAND_SHIFT if joint_name == "foot" else 0.0
-    return clamp_angle(neutral + direction * offset + trim + command_shift)
+    return clamp_joint_angle(
+        leg_name,
+        joint_name,
+        neutral + direction * offset + trim + command_shift,
+    )
 
 
 def set_leg_offsets(leg_name, foot_offset, knee_offset):
@@ -646,11 +666,37 @@ def keyboard_walk_control(home_pose):
 
 def release_all():
     print("Releasing foot, knee, and hip servos.")
-    for leg_name in legs:
-        legs[leg_name]["foot"].angle = None
-        legs[leg_name]["knee"].angle = None
-    for hip_servo in hips.values():
-        hip_servo.angle = None
+    errors = []
+    release_order = ("leg5",) + tuple(name for name in legs if name != "leg5")
+    for leg_name in release_order:
+        for joint_name in ("foot", "knee"):
+            try:
+                legs[leg_name][joint_name].angle = None
+            except Exception as error:
+                errors.append(f"{leg_name} {joint_name}: {error}")
+    for leg_name in release_order:
+        try:
+            hips[leg_name].angle = None
+        except Exception as error:
+            errors.append(f"{leg_name} hip: {error}")
+    if errors:
+        print("Servo release errors: " + "; ".join(errors))
+
+
+def release_servos_and_interrupt(signum, _frame):
+    print(f"Shutdown signal {signum}: releasing servos immediately.")
+    release_all()
+    raise KeyboardInterrupt
+
+
+atexit.register(release_all)
+for signal_name in ("SIGINT", "SIGTERM", "SIGHUP"):
+    shutdown_signal = getattr(signal, signal_name, None)
+    if shutdown_signal is not None:
+        try:
+            signal.signal(shutdown_signal, release_servos_and_interrupt)
+        except (OSError, ValueError):
+            pass
 
 
 try:
