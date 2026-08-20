@@ -57,8 +57,6 @@ SIDE_TRACK_MIN_ANGLE_DEG = 30.0
 SIDE_TRACK_MAX_ANGLE_DEG = 150.0
 SIDE_DISTANCE_FILTER_ALPHA = 0.55
 SIDE_DISTANCE_DEADBAND_M = 0.04
-CLOSE_CONTACT_SIDE_RATIO = 0.85
-CLOSE_CONTACT_STEERING = 1.0
 SIDE_ACQUIRE_MISSING_CYCLES = 2
 SIDE_PASSED_ANGLE_DEG = 112.0
 SIDE_PASSED_CYCLES = 2
@@ -889,17 +887,8 @@ class ObstacleBypassController:
                 else "commanded"
             )
 
-    def _steering_limit(self, obstacle_distance_m=None):
-        if (
-            obstacle_distance_m is not None
-            and obstacle_distance_m <= self.target_distance_m
-        ):
-            return max(self.max_steering, CLOSE_CONTACT_STEERING)
-        return self.max_steering
-
-    def _away_steering(self, obstacle_distance_m=None):
-        magnitude = self._steering_limit(obstacle_distance_m)
-        return -magnitude if self.bypass_side == "left" else magnitude
+    def _away_steering(self):
+        return -self.max_steering if self.bypass_side == "left" else self.max_steering
 
     def _obstacle_side_distance(self, lidar_status):
         if self.tracker.locked:
@@ -954,18 +943,12 @@ class ObstacleBypassController:
             distance_error,
         )
         toward_obstacle_sign = 1.0 if self.bypass_side == "left" else -1.0
-        steering = (
+        return (
             toward_obstacle_sign
             * self.follow_gain
             * effective_error
             / self.target_distance_m
         )
-        if side_distance_m <= self.target_distance_m * CLOSE_CONTACT_SIDE_RATIO:
-            steering = math.copysign(
-                max(abs(steering), CLOSE_CONTACT_STEERING),
-                steering,
-            )
-        return steering
 
     def _follow_steering(self, side_distance_m):
         distance_steering = self._distance_steering(side_distance_m)
@@ -995,8 +978,10 @@ class ObstacleBypassController:
             else:
                 heading_steering *= 0.35
         correction = distance_steering + heading_steering
-        steering_limit = self._steering_limit(side_distance_m)
-        self.last_steering = max(-steering_limit, min(steering_limit, correction))
+        self.last_steering = max(
+            -self.max_steering,
+            min(self.max_steering, correction),
+        )
         return self.last_steering
 
     def _return_heading(self):
@@ -1112,14 +1097,14 @@ class ObstacleBypassController:
                     return self._return_heading()
             else:
                 self.side_missing_cycles = 0
-            self.last_steering = self._away_steering(nearest_m)
+            self.last_steering = self._away_steering()
             return {"mode": "veer_out", "steering": self.last_steering}
 
         if self.phase == "follow_side":
             if obstacle_ahead:
                 self.side_missing_cycles = 0
                 self.side_passed_cycles = 0
-                self.last_steering = self._away_steering(nearest_m)
+                self.last_steering = self._away_steering()
                 return {"mode": "follow_side", "steering": self.last_steering}
 
             side_distance = self._obstacle_side_distance(lidar_status)
@@ -1161,7 +1146,7 @@ class ObstacleBypassController:
                         current_yaw_deg=current_yaw_deg,
                         preserve_heading=True,
                     )
-                    self.last_steering = self._away_steering(nearest_m)
+                    self.last_steering = self._away_steering()
                     return {"mode": "veer_out", "steering": self.last_steering}
                 if (
                     nearest_m is not None
@@ -1192,7 +1177,7 @@ class ObstacleBypassController:
                     current_yaw_deg=current_yaw_deg,
                     preserve_heading=True,
                 )
-                self.last_steering = self._away_steering(nearest_m)
+                self.last_steering = self._away_steering()
                 return {"mode": "veer_out", "steering": self.last_steering}
             if abs(self.heading_error_deg) <= self.heading_tolerance_deg:
                 self.heading_settle_cycles += 1
@@ -1437,8 +1422,8 @@ def get_args():
     parser.add_argument(
         "--stop-distance-m",
         type=float,
-        default=0.75,
-        help="Avoid any detected object at or below this distance (default: 0.75m).",
+        default=0.85,
+        help="Avoid any detected object at or below this distance (default: 0.85m).",
     )
     parser.add_argument(
         "--camera-forward-half-width",
@@ -1454,8 +1439,8 @@ def get_args():
     parser.add_argument(
         "--lidar-stop-distance-m",
         type=float,
-        default=0.70,
-        help="Begin bypassing a forward lidar return at this range (default: 0.70m).",
+        default=0.80,
+        help="Begin bypassing a forward lidar return at this range (default: 0.80m).",
     )
     parser.add_argument(
         "--lidar-forward-angle-deg",
@@ -1472,8 +1457,8 @@ def get_args():
     parser.add_argument(
         "--bypass-distance-m",
         type=float,
-        default=0.32,
-        help="Target side distance while passing an obstacle (default: 0.32m/about 1ft).",
+        default=0.38,
+        help="Target side distance while passing an obstacle (default: 0.38m/about 15in).",
     )
     parser.add_argument(
         "--bypass-max-steering",
