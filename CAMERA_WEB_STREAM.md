@@ -19,7 +19,8 @@ Run the server from the repository:
 python3 camera_web_stream.py
 ```
 
-The stream is also enabled automatically when controller walking starts:
+The stream is also enabled automatically when controller walking starts. That
+page combines the live camera and LiDAR scan at one URL:
 
 ```bash
 python3 controller_walk.py
@@ -40,11 +41,15 @@ python3 controller_walk.py --camera-port 8080 --camera-width 640 --camera-height
 The terminal prints an address similar to:
 
 ```text
-Camera stream: http://192.168.1.42:8000/
+Camera + LiDAR view: http://192.168.1.42:8000/
 ```
 
 Open that address on a computer or phone connected to the same network. The
 Pi and viewing device do not need internet access, only a shared LAN.
+
+When the camera starts successfully, `--lidar-port` is not used because the
+LiDAR JSON endpoint is served from the camera port. If the camera cannot start,
+the LiDAR-only viewer falls back to `--lidar-port` (default `8001`).
 
 Useful options:
 

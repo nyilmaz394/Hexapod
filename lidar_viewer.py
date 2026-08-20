@@ -339,12 +339,14 @@ class LidarWebViewer:
         device: str | None = None,
         max_range_m: float = 12.0,
         print_interval: float = 1.0,
+        web_enabled: bool = True,
     ) -> None:
         self.host = host
         self.port = port
         self.requested_device = device
         self.max_range_m = max_range_m
         self.print_interval = print_interval
+        self.web_enabled = web_enabled
         self.state: ScanState | None = None
         self.server: ThreadingHTTPServer | None = None
         self.server_thread: threading.Thread | None = None
@@ -356,9 +358,9 @@ class LidarWebViewer:
         display_host = local_ip() if self.host == "0.0.0.0" else self.host
         return f"http://{display_host}:{self.port}/"
 
-    def start(self) -> str:
+    def start(self) -> str | None:
         if self.scan_thread is not None:
-            return self.url
+            return self.url if self.web_enabled else None
 
         try:
             ensure_driver()
@@ -368,32 +370,35 @@ class LidarWebViewer:
 
         self.state = ScanState(self.max_range_m)
         self.state.device = device
-        try:
-            self.server = ThreadingHTTPServer(
-                (self.host, self.port),
-                make_handler(self.state),
-            )
-        except OSError as error:
-            self.server = None
-            raise RuntimeError(
-                f"Could not start lidar viewer on port {self.port}: {error}"
-            ) from error
+        if self.web_enabled:
+            try:
+                self.server = ThreadingHTTPServer(
+                    (self.host, self.port),
+                    make_handler(self.state),
+                )
+            except OSError as error:
+                self.server = None
+                raise RuntimeError(
+                    f"Could not start lidar viewer on port {self.port}: {error}"
+                ) from error
 
         self.stop_event.clear()
-        self.server_thread = threading.Thread(
-            target=self.server.serve_forever,
-            name="lidar-web-viewer",
-            daemon=True,
-        )
+        if self.server is not None:
+            self.server_thread = threading.Thread(
+                target=self.server.serve_forever,
+                name="lidar-web-viewer",
+                daemon=True,
+            )
         self.scan_thread = threading.Thread(
             target=self._run_scan,
             name="lidar-c1-reader",
             daemon=True,
         )
-        self.server_thread.start()
+        if self.server_thread is not None:
+            self.server_thread.start()
         self.scan_thread.start()
         print(f"Connecting to RPLIDAR C1 on {device} at {BAUDRATE} baud")
-        return self.url
+        return self.url if self.web_enabled else None
 
     def _run_scan(self) -> None:
         try:

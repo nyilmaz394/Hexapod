@@ -1881,7 +1881,12 @@ def parse_args():
         help="C1 serial device; auto-detects /dev/ttyUSB* by default.",
     )
     parser.add_argument("--lidar-host", default="0.0.0.0")
-    parser.add_argument("--lidar-port", type=int, default=8001)
+    parser.add_argument(
+        "--lidar-port",
+        type=int,
+        default=8001,
+        help="LiDAR-only fallback port when the camera stream is unavailable.",
+    )
     parser.add_argument("--lidar-max-range-m", type=float, default=12.0)
     parser.add_argument("--lidar-print-interval", type=float, default=1.0)
     args = parser.parse_args()
@@ -1897,12 +1902,6 @@ def parse_args():
         parser.error("camera-fps must be between 1 and 60")
     if not 1 <= args.lidar_port <= 65535:
         parser.error("lidar-port must be between 1 and 65535")
-    if (
-        not args.no_camera_stream
-        and not args.no_lidar_view
-        and args.camera_port == args.lidar_port
-    ):
-        parser.error("camera-port and lidar-port must be different")
     if args.lidar_max_range_m <= 0.0:
         parser.error("lidar-max-range-m must be positive")
     if args.lidar_print_interval < 0.0:
@@ -1966,28 +1965,43 @@ def main():
                 fps=args.camera_fps,
                 hflip=args.camera_hflip,
                 vflip=args.camera_vflip,
+                lidar_enabled=not args.no_lidar_view,
+                lidar_max_range_m=args.lidar_max_range_m,
             )
             try:
-                print(f"Camera stream: {camera_stream.start()}")
+                camera_url = camera_stream.start()
+                if args.no_lidar_view:
+                    print(f"Camera view: {camera_url}")
+                else:
+                    print("Camera stream ready; attaching LiDAR telemetry.")
             except Exception as error:
                 print(f"Camera stream unavailable: {error}")
                 print("Continuing with controller walking without video.")
                 camera_stream = None
 
         if not args.no_lidar_view:
+            lidar_web_fallback = camera_stream is None
             lidar_viewer = LidarWebViewer(
                 host=args.lidar_host,
                 port=args.lidar_port,
                 device=args.lidar_device,
                 max_range_m=args.lidar_max_range_m,
                 print_interval=args.lidar_print_interval,
+                web_enabled=lidar_web_fallback,
             )
             try:
-                print(f"Lidar view: {lidar_viewer.start()}")
+                lidar_url = lidar_viewer.start()
+                if camera_stream is not None:
+                    camera_stream.set_lidar_state(lidar_viewer.state)
+                    print(f"Camera + LiDAR view: {camera_stream.url}")
+                else:
+                    print(f"LiDAR-only fallback view: {lidar_url}")
             except Exception as error:
                 print(f"Lidar viewer unavailable: {error}")
                 print("Continuing with controller walking without lidar telemetry.")
                 lidar_viewer = None
+                if camera_stream is not None:
+                    print(f"Camera-only view: {camera_stream.url}")
 
         status_led.blink()
         walk_home_pose = run_stand_up_sequence()

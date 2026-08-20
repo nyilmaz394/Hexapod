@@ -3,6 +3,7 @@
 
 import argparse
 import io
+import json
 import socket
 import socketserver
 import sys
@@ -30,6 +31,108 @@ INDEX_PAGE = b"""<!doctype html>
 <body>
   <header><h1>Hexapod Camera</h1></header>
   <main><img src="/stream.mjpg" alt="Live camera stream"></main>
+</body>
+</html>
+"""
+
+
+COMBINED_INDEX_PAGE = b"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hexapod Live View</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; background: #0b0d0f; color: #f4f5f6; }
+    body { display: grid; grid-template-rows: auto 1fr; font-family: Arial, sans-serif; }
+    header { padding: 10px 14px; background: #1b1e21; border-bottom: 1px solid #3a3f44; }
+    h1 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: 0; }
+    main { min-height: 0; display: grid; grid-template-columns: minmax(0, 3fr) minmax(320px, 2fr); }
+    section { min-width: 0; min-height: 0; overflow: hidden; }
+    .camera { display: grid; place-items: center; background: #000; border-right: 1px solid #3a3f44; }
+    .camera img { display: block; width: 100%; height: 100%; object-fit: contain; }
+    .lidar { display: grid; grid-template-rows: auto minmax(0, 1fr); padding: 10px; }
+    .telemetry { min-height: 54px; text-align: center; }
+    #status { font-size: 15px; font-weight: 600; }
+    #stats { margin-top: 5px; color: #9db8cc; font-size: 13px; }
+    .ok { color: #4ade80; }
+    .bad { color: #fb7185; }
+    .plot { min-height: 0; display: grid; place-items: center; }
+    canvas { display: block; width: min(100%, 72vh); height: auto; aspect-ratio: 1; background: #07131c; border: 1px solid #365063; }
+    @media (max-width: 800px) {
+      html, body { height: auto; min-height: 100%; }
+      body { display: block; }
+      main { display: grid; grid-template-columns: 1fr; }
+      .camera { aspect-ratio: 16 / 9; border-right: 0; border-bottom: 1px solid #3a3f44; }
+      .lidar { min-height: 520px; }
+      canvas { width: min(100%, 460px); }
+    }
+  </style>
+</head>
+<body>
+  <header><h1>Hexapod Live View</h1></header>
+  <main>
+    <section class="camera"><img src="/stream.mjpg" alt="Live camera stream"></section>
+    <section class="lidar">
+      <div class="telemetry"><div id="status" class="bad">Waiting for LiDAR data</div><div id="stats"></div></div>
+      <div class="plot"><canvas id="view" width="800" height="800"></canvas></div>
+    </section>
+  </main>
+  <script>
+    const canvas = document.querySelector('#view');
+    const context = canvas.getContext('2d');
+    const statusEl = document.querySelector('#status');
+    const statsEl = document.querySelector('#stats');
+
+    function draw(data) {
+      const width = canvas.width, height = canvas.height;
+      const cx = width / 2, cy = height / 2, radius = width * .46;
+      const maxRange = data.max_range_mm || 12000;
+      context.clearRect(0, 0, width, height);
+      context.strokeStyle = '#1d394b';
+      context.fillStyle = '#8aa2b5';
+      context.font = '13px Arial';
+      context.textAlign = 'center';
+      for (let ring = 1; ring <= 4; ring++) {
+        context.beginPath();
+        context.arc(cx, cy, radius * ring / 4, 0, Math.PI * 2);
+        context.stroke();
+        context.fillText((maxRange * ring / 4000).toFixed(1) + 'm', cx + 4, cy - radius * ring / 4 + 15);
+      }
+      context.strokeStyle = '#365063';
+      context.beginPath();
+      context.moveTo(cx - radius, cy); context.lineTo(cx + radius, cy);
+      context.moveTo(cx, cy - radius); context.lineTo(cx, cy + radius);
+      context.stroke();
+      context.fillStyle = '#22d3ee';
+      for (const point of data.points || []) {
+        const angle = point.angle * Math.PI / 180;
+        const distance = Math.min(point.distance_mm / maxRange, 1) * radius;
+        context.beginPath();
+        context.arc(cx + Math.sin(angle) * distance, cy - Math.cos(angle) * distance, 2.5, 0, Math.PI * 2);
+        context.fill();
+      }
+      context.fillStyle = '#fbbf24';
+      context.beginPath(); context.arc(cx, cy, 7, 0, Math.PI * 2); context.fill();
+      statusEl.className = data.connected ? 'ok' : 'bad';
+      statusEl.textContent = data.connected ? 'Live LiDAR scan' : (data.error || 'Waiting for LiDAR data');
+      const nearest = data.nearest_mm == null ? '--' : (data.nearest_mm / 1000).toFixed(2) + ' m ' + data.nearest_direction;
+      statsEl.textContent = `${data.point_count || 0} directions | ${data.samples_per_second || 0} samples/s | nearest ${nearest}`;
+    }
+
+    async function update() {
+      try {
+        const response = await fetch('/scan', {cache: 'no-store'});
+        draw(await response.json());
+      } catch (error) {
+        statusEl.className = 'bad';
+        statusEl.textContent = 'LiDAR telemetry unavailable';
+      }
+    }
+    setInterval(update, 100);
+    update();
+  </script>
 </body>
 </html>
 """
@@ -74,12 +177,37 @@ class StreamingHandler(server.BaseHTTPRequestHandler):
             return
 
         if path == "/index.html":
+            page = COMBINED_INDEX_PAGE if self.server.lidar_enabled else INDEX_PAGE
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Length", str(len(INDEX_PAGE)))
+            self.send_header("Content-Length", str(len(page)))
             self.end_headers()
-            self.wfile.write(INDEX_PAGE)
+            self.wfile.write(page)
+            return
+
+        if path == "/scan" and self.server.lidar_enabled:
+            state = self.server.lidar_state
+            if state is None:
+                data = {
+                    "connected": False,
+                    "points": [],
+                    "point_count": 0,
+                    "samples_per_second": 0,
+                    "nearest_mm": None,
+                    "nearest_direction": None,
+                    "max_range_mm": self.server.lidar_max_range_mm,
+                    "error": "LiDAR is starting or unavailable",
+                }
+            else:
+                data = state.snapshot()
+            body = json.dumps(data, separators=(",", ":")).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
             return
 
         if path != "/stream.mjpg":
@@ -200,6 +328,8 @@ class CameraWebStream:
         vflip=False,
         buffer_count=4,
         startup_timeout=4.0,
+        lidar_enabled=False,
+        lidar_max_range_m=12.0,
     ):
         self.host = host
         self.port = port
@@ -211,6 +341,8 @@ class CameraWebStream:
         self.vflip = vflip
         self.buffer_count = buffer_count
         self.startup_timeout = startup_timeout
+        self.lidar_enabled = lidar_enabled
+        self.lidar_max_range_m = lidar_max_range_m
         self.camera = None
         self.output = None
         self.httpd = None
@@ -244,6 +376,9 @@ class CameraWebStream:
                 StreamingHandler,
             )
             self.httpd.output = self.output
+            self.httpd.lidar_enabled = self.lidar_enabled
+            self.httpd.lidar_state = None
+            self.httpd.lidar_max_range_mm = self.lidar_max_range_m * 1000.0
             self.camera.start_recording(MJPEGEncoder(), FileOutput(self.output))
             self.recording = True
             deadline = time.monotonic() + self.startup_timeout
@@ -267,6 +402,11 @@ class CameraWebStream:
         except Exception:
             self.stop()
             raise
+
+    def set_lidar_state(self, state):
+        """Attach a live ScanState to the existing camera HTTP server."""
+        if self.httpd is not None:
+            self.httpd.lidar_state = state
 
     def stop(self):
         if self.recording and self.camera is not None:
