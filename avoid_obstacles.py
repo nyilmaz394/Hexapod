@@ -57,10 +57,10 @@ SIDE_TRACK_MIN_ANGLE_DEG = 30.0
 SIDE_TRACK_MAX_ANGLE_DEG = 150.0
 SIDE_DISTANCE_FILTER_ALPHA = 0.55
 SIDE_DISTANCE_DEADBAND_M = 0.04
-SIDE_ACQUIRE_MAX_CYCLES = 10
+SIDE_ACQUIRE_MISSING_CYCLES = 2
 SIDE_PASSED_ANGLE_DEG = 112.0
 SIDE_PASSED_CYCLES = 2
-SIDE_MISSING_CYCLES = 4
+SIDE_MISSING_CYCLES = 2
 FOLLOW_HEADING_DIVISOR_DEG = 20.0
 FOLLOW_HEADING_MAX_FRACTION = 0.60
 MPU_YAW_SIGN_CALIBRATION_DEG = 1.0
@@ -337,7 +337,13 @@ class LockedObstacleTracker:
         return True
 
     def side_distance(self, bypass_side):
-        if not self.locked or abs(self.angle_deg) < TRACK_SIDE_MIN_ANGLE_DEG:
+        # Keep a missing target locked briefly so it can be reacquired, but do
+        # not use its remembered position as a live steering measurement.
+        if (
+            not self.locked
+            or self.missing_cycles > 0
+            or abs(self.angle_deg) < TRACK_SIDE_MIN_ANGLE_DEG
+        ):
             return None
         expected_sign = 1.0 if bypass_side == "left" else -1.0
         if self.angle_deg * expected_sign <= 0.0:
@@ -894,7 +900,11 @@ class ObstacleBypassController:
 
     def _obstacle_side_angle(self, lidar_status):
         if self.tracker.locked:
-            return self.tracker.angle_deg
+            return (
+                self.tracker.angle_deg
+                if self.tracker.missing_cycles == 0
+                else None
+            )
         key = "right_angle_deg" if self.bypass_side == "left" else "left_angle_deg"
         return lidar_status.get(key)
 
@@ -1073,6 +1083,7 @@ class ObstacleBypassController:
             if not obstacle_ahead and clearance_reached and self.phase_cycles >= 2:
                 self.phase = "follow_side"
                 self.phase_cycles = 0
+                self.side_missing_cycles = 0
                 self.wrap_countersteer_cycles = WRAP_COUNTERSTEER_CYCLES
                 self.filtered_side_distance_m = side_distance
                 self.last_side_angle_deg = self._obstacle_side_angle(lidar_status)
@@ -1080,12 +1091,12 @@ class ObstacleBypassController:
                     "mode": "follow_side",
                     "steering": self._follow_steering(side_distance),
                 }
-            elif (
-                not obstacle_ahead
-                and side_distance is None
-                and self.phase_cycles >= SIDE_ACQUIRE_MAX_CYCLES
-            ):
-                return self._return_heading()
+            if not obstacle_ahead and side_distance is None:
+                self.side_missing_cycles += 1
+                if self.side_missing_cycles >= SIDE_ACQUIRE_MISSING_CYCLES:
+                    return self._return_heading()
+            else:
+                self.side_missing_cycles = 0
             self.last_steering = self._away_steering()
             return {"mode": "veer_out", "steering": self.last_steering}
 
