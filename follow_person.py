@@ -26,6 +26,8 @@ from ai_camera_object_detection import (
     rectangle_to_box,
 )
 import controller_walk as walk
+from lidar_viewer import LidarWebViewer, nearest_sector_mm
+from status_led import StatusLED
 
 
 @dataclass
@@ -288,6 +290,40 @@ def get_args(default_target_label="person"):
         help="Scale applied to live MPU6050 walking correction (default: 0.65).",
     )
     parser.add_argument(
+        "--no-lidar",
+        action="store_true",
+        help="Follow using only the camera; do not start the RPLIDAR.",
+    )
+    parser.add_argument("--lidar-device", help="RPLIDAR serial device, if not auto-detected.")
+    parser.add_argument("--lidar-host", default="0.0.0.0")
+    parser.add_argument("--lidar-port", type=int, default=8001)
+    parser.add_argument("--lidar-max-range-m", type=float, default=12.0)
+    parser.add_argument("--lidar-print-interval", type=float, default=1.0)
+    parser.add_argument(
+        "--lidar-follow-distance-m",
+        type=float,
+        default=0.80,
+        help="Do not walk closer to a ranged target than this (default: 0.80 m).",
+    )
+    parser.add_argument(
+        "--lidar-stop-distance-m",
+        type=float,
+        default=0.40,
+        help="Emergency front/rear obstacle stop distance (default: 0.40 m).",
+    )
+    parser.add_argument(
+        "--camera-horizontal-fov-deg",
+        type=float,
+        default=66.3,
+        help="Horizontal camera field of view used for LiDAR alignment.",
+    )
+    parser.add_argument(
+        "--lidar-camera-yaw-offset-deg",
+        type=float,
+        default=0.0,
+        help="LiDAR angle corresponding to the camera centerline (default: 0).",
+    )
+    parser.add_argument(
         "--bbox-normalization", action=argparse.BooleanOptionalAction
     )
     parser.add_argument("--bbox-order", choices=("yx", "xy"))
@@ -328,6 +364,18 @@ def get_args(default_target_label="person"):
         parser.error("leveling-scale must be within 0..1")
     if args.print_interval < 0.0:
         parser.error("print-interval cannot be negative")
+    if not 1 <= args.lidar_port <= 65535:
+        parser.error("lidar-port must be between 1 and 65535")
+    if args.lidar_max_range_m <= 0.0:
+        parser.error("lidar-max-range-m must be positive")
+    if args.lidar_print_interval < 0.0:
+        parser.error("lidar-print-interval cannot be negative")
+    if args.lidar_follow_distance_m <= 0.0:
+        parser.error("lidar-follow-distance-m must be positive")
+    if args.lidar_stop_distance_m <= 0.0:
+        parser.error("lidar-stop-distance-m must be positive")
+    if not 1.0 <= args.camera_horizontal_fov_deg < 180.0:
+        parser.error("camera-horizontal-fov-deg must be within 1..180")
     return args
 
 
@@ -435,6 +483,75 @@ def command_for_person(person, frame_size, args):
     steering *= 1.0 if center_error > 0 else -1.0
     side = "right" if center_error > 0 else "left"
     return FollowCommand(4, steering, f"walk forward; steer {side}"), center_error, area_ratio
+
+
+def lidar_target_distance_m(detection, frame_size, snapshot, args):
+    """Range the scan cluster horizontally aligned with a camera detection."""
+    if detection is None or not snapshot or not snapshot.get("connected"):
+        return None
+
+    frame_w, _ = frame_size
+    _, _, box_w, _ = detection.box
+    center_bearing = (
+        (detection.center[0] / frame_w) - 0.5
+    ) * args.camera_horizontal_fov_deg + args.lidar_camera_yaw_offset_deg
+    box_half_width = max(
+        3.0,
+        min(12.0, (box_w / frame_w) * args.camera_horizontal_fov_deg / 2.0),
+    )
+
+    distances = []
+    for point in snapshot.get("points", []):
+        point_angle = float(point["angle"])
+        angle_error = ((point_angle - center_bearing + 180.0) % 360.0) - 180.0
+        if abs(angle_error) <= box_half_width:
+            distances.append(float(point["distance_mm"]))
+    if not distances:
+        return None
+
+    # Select the median of the nearest coherent depth cluster. This rejects
+    # isolated speckles while preferring the foreground target over a wall.
+    nearest = min(distances)
+    cluster = sorted(distance for distance in distances if distance <= nearest + 300.0)
+    return cluster[len(cluster) // 2] / 1000.0
+
+
+def apply_lidar_safety(command, target_distance_m, snapshot, args):
+    """Add target standoff and independent forward/rear collision stops."""
+    if not snapshot or not snapshot.get("connected"):
+        return command
+
+    points = snapshot.get("points", [])
+    travel_distance_mm = None
+    if command.direction in (1, 4):
+        travel_distance_mm = nearest_sector_mm(points, 0.0, half_width=18.0)
+    elif command.direction in (-1, -4):
+        travel_distance_mm = nearest_sector_mm(points, 180.0, half_width=18.0)
+
+    if (
+        travel_distance_mm is not None
+        and travel_distance_mm <= args.lidar_stop_distance_m * 1000.0
+    ):
+        return FollowCommand(
+            0,
+            0.0,
+            f"LiDAR safety stop ({travel_distance_mm / 1000.0:.2f} m)",
+        )
+
+    if (
+        target_distance_m is not None
+        and target_distance_m <= args.lidar_follow_distance_m
+        and command.direction in (1, 4)
+    ):
+        return FollowCommand(
+            0,
+            0.0,
+            f"LiDAR target distance {target_distance_m:.2f} m; hold still",
+        )
+
+    if target_distance_m is not None:
+        command.description += f"; LiDAR target={target_distance_m:.2f} m"
+    return command
 
 
 def main(default_target_label="person"):
@@ -561,10 +678,28 @@ def main(default_target_label="person"):
 
     home_pose = None
     leveler = None
+    lidar_viewer = None
+    status_led = StatusLED()
+    status_led.blink()
     next_swing = walk.TRIPOD_A
     last_command = None
     print("Camera ready. Standing up; keep clear of the robot.")
     try:
+        if not args.no_lidar:
+            lidar_viewer = LidarWebViewer(
+                host=args.lidar_host,
+                port=args.lidar_port,
+                device=args.lidar_device,
+                max_range_m=args.lidar_max_range_m,
+                print_interval=args.lidar_print_interval,
+            )
+            try:
+                print(f"Lidar view: {lidar_viewer.start()}")
+            except Exception as error:
+                print(f"LiDAR unavailable: {error}")
+                print("Continuing with camera-only following.")
+                lidar_viewer = None
+
         walk.validate_ik_constants()
         home_pose = walk.run_stand_up_sequence()
         walk.hold_standing_pose(home_pose)
@@ -586,6 +721,9 @@ def main(default_target_label="person"):
                         following = not following
                         if not following:
                             walk.hold_standing_pose(home_pose, autonomous_attitude())
+                            status_led.solid()
+                        else:
+                            status_led.blink()
                         print("Following enabled." if following else "Following paused.")
                     elif key.lower() == b"q" or key == b"\x1b":
                         return 0
@@ -621,8 +759,13 @@ def main(default_target_label="person"):
                         motion_tracker.reset()
 
                 if not following:
+                    status_led.solid()
                     status_text = "PAUSED (Space to follow)"
                     continue
+                if current_target is not None:
+                    status_led.solid()
+                else:
+                    status_led.blink()
                 if target is None:
                     status_text = f"FOLLOWING: looking for {target_name}"
                     walk.hold_standing_pose(home_pose, autonomous_attitude())
@@ -630,6 +773,21 @@ def main(default_target_label="person"):
                     continue
 
                 command, error, area = command_for_person(target, frame_size, args)
+                lidar_snapshot = None
+                if lidar_viewer is not None and lidar_viewer.state is not None:
+                    lidar_snapshot = lidar_viewer.state.snapshot()
+                target_distance_m = lidar_target_distance_m(
+                    current_target,
+                    frame_size,
+                    lidar_snapshot,
+                    args,
+                )
+                command = apply_lidar_safety(
+                    command,
+                    target_distance_m,
+                    lidar_snapshot,
+                    args,
+                )
                 velocity_x, velocity_y = motion_tracker.velocity
                 if target_is_predicted:
                     target_age = motion_tracker.age(now)
@@ -690,8 +848,19 @@ def main(default_target_label="person"):
     finally:
         if home_pose is not None:
             walk.hold_standing_pose(home_pose)
-        picam2.stop()
-        walk.release_all()
+        try:
+            picam2.stop()
+        except Exception as error:
+            print(f"Camera shutdown failed: {error}")
+        try:
+            if lidar_viewer is not None:
+                lidar_viewer.stop()
+        except Exception as error:
+            print(f"LiDAR shutdown failed: {error}")
+        try:
+            walk.release_all()
+        finally:
+            status_led.close()
 
 
 if __name__ == "__main__":

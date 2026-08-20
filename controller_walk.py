@@ -7,6 +7,7 @@ import time
 from adafruit_servokit import ServoKit
 from camera_web_stream import CameraWebStream
 from lidar_viewer import LidarWebViewer
+from status_led import StatusLED
 
 try:
     import board
@@ -1528,7 +1529,7 @@ def controller_walk_half_cycle(
     return direction, steering, False, None, True
 
 
-def walk_tripod_cycles(home_pose, cycles=WALK_CYCLES):
+def walk_tripod_cycles(home_pose, cycles=WALK_CYCLES, status_led=None):
     all_leg_names = tuple(legs.keys())
     hip_center = {leg_name: 0.0 for leg_name in all_leg_names}
     hip_start = tripod_start_offsets(direction=1)
@@ -1561,6 +1562,8 @@ def walk_tripod_cycles(home_pose, cycles=WALK_CYCLES):
         f"steps={WALK_HALF_CYCLE_STEPS}, delay={WALK_FRAME_DELAY}"
     )
 
+    if status_led is not None:
+        status_led.blink()
     set_all_legs_offsets(home_pose[0], home_pose[1], delay=WALK_SETTLE_DELAY)
     interpolate_hip_offsets(
         hip_center,
@@ -1584,9 +1587,11 @@ def walk_tripod_cycles(home_pose, cycles=WALK_CYCLES):
         steps=WALK_HALF_CYCLE_STEPS,
         delay=WALK_FRAME_DELAY,
     )
+    if status_led is not None:
+        status_led.solid()
 
 
-def controller_walk_control(home_pose, device_path):
+def controller_walk_control(home_pose, device_path, status_led=None):
     next_swing = TRIPOD_A
     direction = 0
     steering = 0.0
@@ -1598,6 +1603,9 @@ def controller_walk_control(home_pose, device_path):
     is_centered = True
     movement_locked = False
 
+    if status_led is not None:
+        status_led.solid()
+
     print(
         "Controller walk ready: hold D-pad up/down to walk forward/backward, "
         "left/right to strafe."
@@ -1608,8 +1616,12 @@ def controller_walk_control(home_pose, device_path):
     print("Press B for CCW turn in place. Press X for CW turn in place.")
     print("Release movement controls to pause. Press Ctrl+C to stop.")
 
+    if status_led is not None:
+        status_led.blink()
     set_all_legs_offsets(home_pose[0], home_pose[1], delay=WALK_SETTLE_DELAY)
     set_all_hip_offsets(0.0, delay=0.0)
+    if status_led is not None:
+        status_led.solid()
     leveler = LevelingController()
     odometer = WalkOdometer()
 
@@ -1644,17 +1656,23 @@ def controller_walk_control(home_pose, device_path):
                 print("Safety stop: holding standing pose.")
                 last_reported_direction = direction
                 last_reported_steering = steering
+                if status_led is not None:
+                    status_led.solid()
 
             if posture_action == "sit":
                 direction = 0
                 steering = 0.0
                 attitude["roll"] = 0.0
                 attitude["pitch"] = 0.0
+                if status_led is not None:
+                    status_led.blink()
                 command_sit_pose(home_pose)
                 posture = "sit"
                 is_centered = True
                 last_reported_direction = 0
                 last_reported_steering = 0.0
+                if status_led is not None:
+                    status_led.solid()
                 continue
 
             if posture_action == "stand":
@@ -1662,14 +1680,20 @@ def controller_walk_control(home_pose, device_path):
                 steering = 0.0
                 attitude["roll"] = 0.0
                 attitude["pitch"] = 0.0
+                if status_led is not None:
+                    status_led.blink()
                 command_stand_pose(home_pose)
                 posture = "stand"
                 is_centered = True
                 last_reported_direction = 0
                 last_reported_steering = 0.0
+                if status_led is not None:
+                    status_led.solid()
                 continue
 
             if movement_locked:
+                if status_led is not None:
+                    status_led.solid()
                 if not is_centered:
                     hold_neutral_standing_pose(home_pose, attitude, leveler)
                     is_centered = True
@@ -1685,6 +1709,8 @@ def controller_walk_control(home_pose, device_path):
                 continue
 
             if posture == "sit":
+                if status_led is not None:
+                    status_led.solid()
                 time.sleep(0.02)
                 continue
 
@@ -1722,12 +1748,16 @@ def controller_walk_control(home_pose, device_path):
                     last_reported_steering = 0.0
 
             if not direction:
+                if status_led is not None:
+                    status_led.solid()
                 hold_neutral_standing_pose(home_pose, attitude, leveler)
                 is_centered = True
                 time.sleep(0.02)
                 continue
 
             is_centered = False
+            if status_led is not None:
+                status_led.blink()
             stance_tripod = TRIPOD_B if next_swing == TRIPOD_A else TRIPOD_A
             (
                 direction,
@@ -1753,17 +1783,23 @@ def controller_walk_control(home_pose, device_path):
                 print("Safety stop: holding standing pose.")
                 last_reported_direction = direction
                 last_reported_steering = steering
+                if status_led is not None:
+                    status_led.solid()
 
             if posture_action == "sit":
                 direction = 0
                 steering = 0.0
                 attitude["roll"] = 0.0
                 attitude["pitch"] = 0.0
+                if status_led is not None:
+                    status_led.blink()
                 command_sit_pose(home_pose)
                 posture = "sit"
                 is_centered = True
                 last_reported_direction = 0
                 last_reported_steering = 0.0
+                if status_led is not None:
+                    status_led.solid()
                 continue
 
             if posture_action == "stand":
@@ -1771,14 +1807,20 @@ def controller_walk_control(home_pose, device_path):
                 steering = 0.0
                 attitude["roll"] = 0.0
                 attitude["pitch"] = 0.0
+                if status_led is not None:
+                    status_led.blink()
                 command_stand_pose(home_pose)
                 posture = "stand"
                 is_centered = True
                 last_reported_direction = 0
                 last_reported_steering = 0.0
+                if status_led is not None:
+                    status_led.solid()
                 continue
 
             if not direction:
+                if status_led is not None:
+                    status_led.solid()
                 hold_neutral_standing_pose(home_pose, attitude, leveler)
                 is_centered = True
                 if last_reported_direction not in (None, 0):
@@ -1910,6 +1952,8 @@ def main():
     validate_ik_constants()
     camera_stream = None
     lidar_viewer = None
+    status_led = StatusLED()
+    status_led.solid()
 
     try:
         if not args.no_camera_stream:
@@ -1945,17 +1989,19 @@ def main():
                 print("Continuing with controller walking without lidar telemetry.")
                 lidar_viewer = None
 
+        status_led.blink()
         walk_home_pose = run_stand_up_sequence()
+        status_led.solid()
 
         if CONTROLLER_WALK_AFTER_STAND:
             print("Step 5: Controller walking control")
             try:
-                controller_walk_control(walk_home_pose, args.device)
+                controller_walk_control(walk_home_pose, args.device, status_led)
             except RuntimeError as error:
                 print(f"{error} Holding standing pose instead.")
         elif WALK_AFTER_STAND:
             print("Step 5: Run tripod walking cycles")
-            walk_tripod_cycles(DROP_TO_POSE, cycles=WALK_CYCLES)
+            walk_tripod_cycles(DROP_TO_POSE, cycles=WALK_CYCLES, status_led=status_led)
 
         print("Standing pose reached. Holding foot and knee positions.")
         while True:
@@ -1975,6 +2021,7 @@ def main():
             print(f"Camera stream shutdown failed: {error}")
         finally:
             release_all()
+            status_led.close()
 
 
 if __name__ == "__main__":
