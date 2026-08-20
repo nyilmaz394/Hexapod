@@ -1411,8 +1411,8 @@ def get_args():
     parser.add_argument(
         "--stop-distance-m",
         type=float,
-        default=0.75,
-        help="Avoid any detected object at or below this distance (default: 0.75m).",
+        default=0.85,
+        help="Avoid any detected object at or below this distance (default: 0.85m).",
     )
     parser.add_argument(
         "--camera-forward-half-width",
@@ -1428,8 +1428,8 @@ def get_args():
     parser.add_argument(
         "--lidar-stop-distance-m",
         type=float,
-        default=0.70,
-        help="Begin bypassing a forward lidar return at this range (default: 0.70m).",
+        default=0.80,
+        help="Begin bypassing a forward lidar return at this range (default: 0.80m).",
     )
     parser.add_argument(
         "--lidar-forward-angle-deg",
@@ -1446,8 +1446,8 @@ def get_args():
     parser.add_argument(
         "--bypass-distance-m",
         type=float,
-        default=0.32,
-        help="Target side distance while passing an obstacle (default: 0.32m/about 1ft).",
+        default=0.38,
+        help="Target side distance while passing an obstacle (default: 0.38m/about 15in).",
     )
     parser.add_argument(
         "--bypass-max-steering",
