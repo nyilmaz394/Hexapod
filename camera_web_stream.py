@@ -7,6 +7,7 @@ import socket
 import socketserver
 import sys
 import threading
+import time
 from http import server
 from urllib.parse import urlsplit
 
@@ -197,6 +198,8 @@ class CameraWebStream:
         fps=20.0,
         hflip=False,
         vflip=False,
+        buffer_count=4,
+        startup_timeout=4.0,
     ):
         self.host = host
         self.port = port
@@ -206,6 +209,8 @@ class CameraWebStream:
         self.fps = fps
         self.hflip = hflip
         self.vflip = vflip
+        self.buffer_count = buffer_count
+        self.startup_timeout = startup_timeout
         self.camera = None
         self.output = None
         self.httpd = None
@@ -226,10 +231,10 @@ class CameraWebStream:
             self.camera = Picamera2(self.camera_index)
             transform = Transform(hflip=self.hflip, vflip=self.vflip)
             configuration = self.camera.create_video_configuration(
-                main={"size": (self.width, self.height)},
+                main={"size": (self.width, self.height), "format": "YUV420"},
                 controls={"FrameRate": self.fps},
                 transform=transform,
-                buffer_count=6,
+                buffer_count=self.buffer_count,
             )
             self.camera.configure(configuration)
 
@@ -241,6 +246,17 @@ class CameraWebStream:
             self.httpd.output = self.output
             self.camera.start_recording(MJPEGEncoder(), FileOutput(self.output))
             self.recording = True
+            deadline = time.monotonic() + self.startup_timeout
+            with self.output.condition:
+                while self.output.sequence == 0:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0.0:
+                        raise RuntimeError(
+                            "Camera produced no frames. Test `rpicam-hello -t 5000`; "
+                            "if it reports the same Unicam error, inspect `dmesg` for "
+                            "IMX500 firmware or CSI errors."
+                        )
+                    self.output.condition.wait(timeout=remaining)
             self.server_thread = threading.Thread(
                 target=self.httpd.serve_forever,
                 name="camera-web-stream",
