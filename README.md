@@ -2,6 +2,10 @@
 
 A Raspberry Pi 4 controls 18 servos to walk on six legs, steer around obstacles, and follow a person or cat. A gamepad provides manual control. The onboard web dashboard shows the camera feed and LiDAR scan side by side.
 
+<p align="center">
+  <img src="docs/hexapod.png" width="520" alt="Assembled hexapod with a front-facing camera and a LiDAR scanner mounted on top">
+</p>
+
 | Mode | Run on the Pi | What happens at startup |
 | --- | --- | --- |
 | Manual control | `python controller_walk.py` | Stands up and waits for gamepad input. |
@@ -58,6 +62,12 @@ Run each test separately. Stop each program with **Ctrl+C** before starting the 
 
 The default LiDAR device is `/dev/ttyUSB0`. Manual control expects a gamepad at `/dev/input/js0`. See [AI Camera setup](AI_CAMERA_OBJECT_DETECTION.md) and [web stream troubleshooting](CAMERA_WEB_STREAM.md) for more options.
 
+### Hardware layout
+
+| Three-joint leg assembly | Onboard electronics |
+| :---: | :---: |
+| [![CAD model of the hip, knee and foot joints](docs/leg-cad.png)](docs/leg-cad.png) | [![Hexapod with the cover removed, showing the Raspberry Pi, IMU, servo controllers and batteries](docs/electronics.jpg)](docs/electronics.jpg) |
+
 ### Servo wiring
 
 Each leg uses three MG996R servos. These are the assignments in [controller_walk.py](controller_walk.py), with each entry shown as **board address : channel**.
@@ -82,6 +92,8 @@ Leg 6's foot is on a different board from its knee and hip. Check the wiring, se
 **Following:** Press **Space** to pause or resume, or **Q** or **Esc** to quit.
 
 **Dashboard:** In manual or obstacle avoidance mode, open the address printed by the Pi, typically `http://<pi-address>:8000/`. Use a trusted local network; the stream has no login. The dashboard is for monitoring. Viewing the LiDAR scan in manual mode does not enable autonomous avoidance.
+
+[![Browser dashboard with the live camera feed on the left and a top-down LiDAR scan on the right](docs/dashboard.jpg)](docs/dashboard.jpg)
 
 ### When the robot stops
 
