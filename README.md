@@ -11,13 +11,19 @@ A Raspberry Pi 4 controls 18 servos to walk on six legs, steer around obstacles,
 
 **All four modes can move the legs at startup.** For a first run, [check the sensors](#check-the-sensors) with servo power off, then verify the [channel assignments](#servo-wiring) before powering the legs. Run only one mode at a time.
 
-## How the robot navigates
+## Autonomous navigation
 
 [The obstacle avoidance controller](avoid_obstacles.py) uses the camera and LiDAR to answer two different questions: is something in the way, and how much room is there to pass it?
 
+[![Navigation state diagram showing Cruise, Save Current Bearing, Veer Away, Follow Side, Restore Heading, and Error/Halt](docs/navigation-fsm.png)](docs/navigation-fsm.png)
+
+*Figure 3. Autonomous navigation finite state machine.* [Open the full-size diagram](docs/navigation-fsm.png)
+
+[**Read the full technical report: Sensor Processing and Navigation for an Autonomous Hexapod**](docs/Yang_Technical_Document.pdf) (PDF, 10 pages). The report explains how the robot estimates distance from camera images, tracks obstacles with LiDAR, and recovers its heading after a detour.
+
 1. **Cruise.** The robot walks forward. A LiDAR return within 0.80 m in the forward sector (35° to either side) can trigger a detour. So can a camera detection that overlaps the middle 45% of the image and appears to be within 0.85 m. The camera estimates range from the width of the detection, assuming a 0.45 m wide object. That estimate is less reliable for objects of other sizes.
-2. **Turn away.** The controller saves the current heading and selects a side to pass on. It steers away until there is room to move forward.
-3. **Follow the obstacle.** The robot walks alongside the obstacle, aiming for a 0.38 m gap. If the filtered LiDAR reading falls below 0.34 m, it steers away. Above 0.42 m, it steers closer. Between those limits, small changes in the reading do not cause a distance correction.
+2. **Veer away.** The controller saves the current heading and selects a side to pass on. It steers away until there is room to move forward.
+3. **Follow side.** The robot walks alongside the obstacle, aiming for a 0.38 m gap. If the filtered LiDAR reading falls below 0.34 m, it steers away. Above 0.42 m, it steers closer. Between those limits, small changes in the reading do not cause a distance correction.
 4. **Restore heading.** Once past the obstacle, the robot turns back toward its saved heading. It resumes cruising after three consecutive checks within 1.5° of that heading. This restores the direction of travel, not necessarily the original line across the floor.
 
 The motion controller alternates two groups of legs: **1, 3, 5** and **2, 4, 6**. While one group swings forward, the other supports and propels the body. An MPU6050 measures body motion so the controller can adjust leg positions to reduce roll and pitch.
