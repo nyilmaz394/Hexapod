@@ -29,7 +29,7 @@ On Raspberry Pi OS, enable I²C under **Interface Options** in `sudo raspi-confi
 ```bash
 sudo apt update
 sudo apt install git python3-venv python3-picamera2 imx500-all python3-opencv python3-munkres python3-gpiozero i2c-tools
-git clone https://github.com/NadiaY123456/Hexapod.git
+git clone https://github.com/nyilmaz394/Hexapod.git
 cd Hexapod
 python3 -m venv --system-site-packages .venv
 source .venv/bin/activate
